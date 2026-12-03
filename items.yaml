@@ -7922,10 +7922,14 @@ spec:
             description: "Install eccodes"
             type: bool
             default: true
+          - name: wps_force_rebuild
+            description: "Force WPS rebuild"
+            type: bool
+            default: false
           - name: arw_root
             description: "Install root (ARW_ROOT)"
             type: str
-            default: "$HOME/ARW"
+            default: "/home/ubuntu/ARW"
           - name: clam_sif_src
             description: "Local path to the Apptainer SIF image"
             type: str
