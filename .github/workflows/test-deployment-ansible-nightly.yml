@@ -8,8 +8,9 @@ env:
   RUN_TIMEOUT_MINUTES: 25
 
   # Fallback Item Inputs Defaults
-  TELLICAST_LICENSE_USER_NAME: ${{ vars.TELLICAST_LICENSE_USER_NAME }}
-  TELLICAST_LICENSE_USER_KEY: ${{ secrets.TELLICAST_LICENSE_USER_KEY }}
+  # WARNING: These values are forwarded in plain text as `workflow_dispatch` inputs to the downstream (public)
+  # repository, which writes them to its logs, step summaries and artifacts.
+  # Testing of item with secret/sensitve inputs is therefore not yet supported.
   USERS_FILE: ${{ vars.USERS_FILE }} # -> create-vm-users.values.inputSpec[0].default
 
 jobs:
@@ -46,7 +47,7 @@ jobs:
           ITEM_OTHERS_ANNOTATIONS: "Deployable,EWCCLI-compatible"
           GH_DOWNSTREAM_WORKFLOW_FILE: "test-deployment-ansible-ecmwf.yml"
           TOTAL_TIMEOUT_MINUTES: 190 # Keep >= 10 minutes below this job's timeout-minutes, for setup and wrap-up
-          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc"
+          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc,eumetcast-terrestrial-amt-flavour"
 
   test-deploy-ansible-eumetsat-via-ewccli:
     name: Deployment test via EWCCLI on EUMETSAT
@@ -78,4 +79,4 @@ jobs:
           ITEM_OTHERS_ANNOTATIONS: "Deployable,EWCCLI-compatible"
           GH_DOWNSTREAM_WORKFLOW_FILE: "test-deployment-ansible-eumetsat.yml"
           TOTAL_TIMEOUT_MINUTES: 190 # Keep >= 10 minutes below this job's timeout-minutes, for setup and wrap-up
-          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc"
+          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc,eumetcast-terrestrial-amt-flavour"
