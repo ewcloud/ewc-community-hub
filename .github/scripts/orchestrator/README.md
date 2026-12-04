@@ -22,14 +22,17 @@ GH_CLIENT_ID | ID of the GitHub App used to generate short-lived tokens with "ac
 GH_APP_PRIVATE_KEY | Private SSH key pair of the GitHub App, used to request tokens  |  `string` | n/a | yes |
 GH_APP_OWNER | GitHub organization which owns the GitHub App for which short-lived tokens are generated | `string`  | n/a | yes |
 GH_DOWNSTREAM_WORKFLOW_FILE | Filename in the downstream repository containing the workflow definition. Example: `test-ecmwf.yml` | `string` | n/a | yes |
-ITEM_NAMES | Name of items to be tested, concatenated with coma (,). Example: `ssh-bastion-flavour,remote-desktop-flavour` | `string` | n/a/ | yes |
+ITEM_NAMES | Name of items to be tested, concatenated with coma (,). If empty, all eligible items are tested. Example: `ssh-bastion-flavour,remote-desktop-flavour` | `string` | `""` | no |
 EXCLUDED_ITEM_NAMES | Names item names to be ignored, concatenated with coma (,). Example: `ipa-server-flavour,xcube-viewer-flavour` | `string` | n/a | no |
-ITEM_TECHNOLOGY_ANNOTATIONS | Item metadata "technology" annotations to be tested, concatenated with coma (,). Example: `Ansible Playbook,Python Script` | `string` | n/a | no |
-ITEM_OTHERS_ANNOTATIONS | Item metadata "other" annotations to be tested, concatenated with coma (,). Example: `Deployable,EWCCLI-Compatible` | `string` | n/a | no |
+ITEM_TECHNOLOGY_ANNOTATIONS | Item metadata "technology" annotations to be tested, concatenated with coma (,). Must exactly equal an Item's annotation values (see [Test Inclusions](#test-inclusions)). Example: `Ansible Playbook` | `string` | `Ansible Playbook` | no |
+ITEM_OTHERS_ANNOTATIONS | Item metadata "other" annotations to be tested, concatenated with coma (,). Must exactly equal an Item's annotation values (see [Test Inclusions](#test-inclusions)). Example: `Deployable,EWCCLI-compatible` | `string` | `Deployable` | no |
 POLLING_INTERVAL_SECONDS | Period of status polling of a workflow running downstream | `int` | n/a | yes |
-RUN_TIMEOUT_MINUTES | Maximum time a single downstream workflow is allowed to run before marking it as timed out | `int` | n/a | yes |
-TOTAL_TIMEOUT_MINUTES | Maximum time the orchestrator will run before draining all queues and marking all downstream workflows are timed out | `int` | n/a | yes |
+RUN_TIMEOUT_MINUTES | Maximum time a single downstream workflow is allowed to run before marking it as timed out. A run found completed when checked keeps its actual conclusion, even past this deadline | `int` | n/a | yes |
+TOTAL_TIMEOUT_MINUTES | Maximum time the orchestrator will run. When reached, items not yet dispatched are marked as timed out, and every run still in progress gets one last status check: a completed run keeps its actual conclusion, the others are marked as timed out. Keep it at least 10 minutes below the `timeout-minutes` of the GitHub Actions job running the orchestrator (GitHub-hosted runners stop any job after 360 minutes), to leave time for the setup steps and the wrap-up. Otherwise the job is killed before any summary is written | `int` | n/a | yes |
 MAX_CONCURRENT_WORKFLOWS | Maximum number of concurrent downstream workflows allowed to run | `int` | n/a | yes |
+GITHUB_REF_NAME | Catalog branch or tag forwarded to EWCCLI-based tests (`catalogRef`) and shown in the summary. Set by GitHub Actions, only needed for local runs | `string` | n/a | yes |
+GITHUB_RUN_ID | Run ID shown in the summary. Set by GitHub Actions, only needed for local runs | `string` | n/a | yes |
+GITHUB_STEP_SUMMARY | Path of the file where the summary is written. Set by GitHub Actions, only needed for local runs | `string` | n/a | yes |
 
 
 ## Runtime Behaviour
@@ -41,6 +44,12 @@ Items to be tested are filtered by a combination of the following conditions (lo
 3. the presence of the `values` attribute in the Item's metadata
 4. the `items.<item key>.name` attribute values is in the list of names in the `ITEM_NAMES`env var (optional)
 
+"Equivalent" means that both comma-separated lists contain exactly the same values (case-sensitive, order does not
+matter). For example, `Deployable` does not match an Item annotated with `others: Deployable,EWCCLI-compatible`.
+
+The orchestrator fails before dispatching anything when no Item matches, or when a name in `ITEM_NAMES` matches no Item
+(unless the name is also in `EXCLUDED_ITEM_NAMES`).
+
 ### Test Exclusions
 Items to NOT be tested can be specified by:
 1. the `items.<item key>.name` attribute values is in the list of names in the `EXCLUDED_ITEM_NAMES`env var (optional).
@@ -48,7 +57,7 @@ If set, overrides all inclusion criteria for the specified items.
 
 ### Test Deployment Methods
 Tests are dispatched according to the metadata annotations `others`. The deployment options include Items' native (Ansible CLI,
-Terraform CLI, etc.) OR EWCCLI when the Item is annotated with `others: EWCCLI-Compatible`:
+Terraform CLI, etc.) OR EWCCLI when the Item is annotated with `others: EWCCLI-compatible`:
 
 1. **Native:** If deploying Items via their native method, the orchestrator forwards as input any attributes/values of the
  `items.<item key>.values` metadata within `items.yaml` BUT adding a mutation: `inputSpec` attributed is serialized and
@@ -57,35 +66,40 @@ Terraform CLI, etc.) OR EWCCLI when the Item is annotated with `others: EWCCLI-C
     >💡  See example compatible downstream workflow file at
  https://github.com/ewcloud/ewc-ansible-playbook-flavours-and-provisioning/blob/76abcbad92b9122866c91d9ed1d9a0b35dc490e3/.github/workflows/test-ecmwf.yml#L1-L95
 
-2. **EWCCLI:** If deploying via the EWCCLI, the orchestrator only forwards the Item name and the git ref of the branch where the
-orchestrator was triggered. Any additional attributes/values are parsed by the EWCCLI directly from the catalog in the downstream
+2. **EWCCLI:** If deploying via the EWCCLI, the orchestrator forwards the Item name (`itemName`), the git ref of the branch where the
+orchestrator was triggered (`catalogRef`) and, only for Items whose metadata includes `values.inputSpec`, the serialized inputs
+(`inputSpecJson`). Any additional attributes/values are parsed by the EWCCLI directly from the catalog in the downstream
 workflow.
     >💡 Checkout an example of a compatible downstream workflow file at
 https://github.com/ewcloud/ewccli/blob/3405f8bf2aa458c5efaca8d646dff0a54d7191ee/.github/workflows/test-deployment-ansible-ecmwf.yml#L1-L63
 
 ### Test Input Default Values From Environment Variables
->💡 This feature is convenient when a reasonable default can not be set for an input in the Item's metadata. For example, when its value is considered secret or user-specific.
+>💡 This feature is convenient when a reasonable default can not be set for an input in the Item's metadata. For example, when its value is environment- or user-specific. It is not meant for secrets, see the warning below.
 
 Item input default values are read from two source:
 1. **Metadata**: The `values.inputSpec` catalog metadata.
-2. **Environment Variables**: As a fallback, if no default is included in the metadata. Assumes the matching environment variable is named as an uppercase-snake-case version of the input key in the metadata.
-For example, if the metadata contains two inputs without default value:
+2. **Environment Variables**: As a fallback, if no default is included in the metadata. Assumes the matching environment variable is named as an uppercase version of the input key in the metadata, with `-` replaced by `_`.
+For example, if the metadata contains an input without default value:
 ```yaml
-eumetcast-terrestrial-amt-flavour:
+create-vm-users:
     # ...
     values:
         # ...
         inputSpec:
-            - name: tellicast_license_user_name
-                description: Tellicast license user identifier, equivalent to your EUMETSAT User Portal username.
-                type: str
-            - name: tellicast_license_user_key
-                description: Tellicast license activation key (i.e. the user key you obtained via from EUMETSAT Helpdesk).
-                type: str
+            - name: users_file
+              description: "List of users to be provided as --item-inputs users_file=path/to/users.yml"
+              type: str
 ```
 The lack of a `default` attribute on the metadata above will then trigger a search within the available environment variables for:
-* `TELLICAST_LICENSE_USER_NAME`
-* `TELLICAST_LICENSE_USER_KEY`
+* `USERS_FILE`
+
+If neither a default nor a non-empty environment variable exists, the orchestrator forwards the value as is (`null` when
+the variable is unset), logs it, and summarizes all such inputs in a single warning.
+
+>⚠️ Never use this feature for secrets. Values read from environment variables are forwarded in plain text, as
+`workflow_dispatch` inputs of the downstream workflow. GitHub only masks secrets registered in the downstream repository
+itself, only in logs and step summaries, and never in uploaded artifacts. For example, the EWCCLI test workflows in the
+public `ewcloud/ewccli` repository write every input into their `deploy.sh` artifact and step summary.
 
 
 
@@ -98,7 +112,10 @@ This piece of orchestration calls the GitHub API under a strict concurrency limi
 Filtered catalogue items are enqueued as work, then drove through three pipeline stages:
 >  dispatch -> registration -> status polling -> summarization
 
-The pipeline is drained when every item reaches a terminal state or a global timeout fires.
+The pipeline is drained when every item reaches a terminal state, a global timeout fires, or a worker thread stops unexpectedly.
+
+Registration reads the run ID from the dispatch response (`return_run_details: true`). If GitHub replies without a run ID,
+the dispatcher falls back to searching the downstream workflow runs created right after the dispatch.
 
 #### Shared state
 - `pending`: unbounded queue of items still waiting to be launched.
@@ -107,9 +124,11 @@ The pipeline is drained when every item reaches a terminal state or a global tim
 - `stop`: threading Event used to signal shutdown.
 
 #### Thread roles
-- **Main thread**: loads and filters the catalogue, populates `pending`, starts the worker threads, enforces the total wall-clock deadline, raises the stop event, and then produces the final summary.
-- **Dispatcher thread**: repeatedly increases the `concurrency_counter` semaphore , pulls an item from `pending`, dispatches the corresponding workflow via the GitHub API, register the resulting run ID, and insert the item into the `in_progress` dictionary. On any failure the item is moved straight to `done` making sure to carry over the error code if possible.
-- **Tracker thread**: periodically scans the `in_progress` dictionary. For each item, it queries the GitHub run status; when a run reaches a terminal state the item is moved to `done` and the `concurrency_counter` semaphore is reduced. 
+- **Main thread**: loads and filters the catalogue, populates `pending`, starts the worker threads, enforces the total wall-clock deadline, watches the worker threads, raises the stop event, checks every run still in progress one last time unless aborting (a run found completed keeps its actual conclusion, the others are reported as timed out), and then produces the final summary. If a worker thread stops before the stop event, the orchestration is aborted: every unfinished item is reported as `aborted` and the job fails.
+- **Dispatcher thread**: repeatedly increases the `concurrency_counter` semaphore , pulls an item from `pending`, dispatches the corresponding workflow via the GitHub API, register the resulting run ID, and insert the item into the `in_progress` dictionary. On any failure, including unexpected exceptions, the item is moved straight to `done` making sure to carry over the error, and the dispatcher continues with the next item.
+- **Tracker thread**: periodically scans the `in_progress` dictionary. For each item, it queries the GitHub run status; when a run reaches a terminal state the item is moved to `done` and the `concurrency_counter` semaphore is reduced. A run that is not completed (or whose status check failed) past the per-run deadline (`RUN_TIMEOUT_MINUTES`) is timed out. Failed status checks are otherwise retried on the next poll.
+
+The summary always lists every planned item. An item that never reached `done` (an orchestrator bug) is reported as `aborted` instead of being omitted.
 
 The `concurrency_counter` semaphore guarantees that the number of concurrent workflows never exceeds the configured limit; the `in_progress` thread-safe dictionary lets the tracker thread inspect status without pulling out of a queue/re-enqueuing, hence minimizing the risk of race conditions.
 
