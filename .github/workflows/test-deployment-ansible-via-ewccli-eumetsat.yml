@@ -39,7 +39,7 @@ jobs:
   orchestrate:
     name: Deployment test via EWCCLI
     runs-on: ubuntu-latest
-    timeout-minutes: 400
+    timeout-minutes: 360 # GitHub-hosted runners stop any job after 360 minutes
 
     steps:
       - name: Checkout catalog repository
@@ -67,4 +67,4 @@ jobs:
           RUN_TIMEOUT_MINUTES: ${{ inputs.run-timeout-minutes }}
           MAX_CONCURRENT_WORKFLOWS: ${{ inputs.max-concurrent-workflows }}
           GH_DOWNSTREAM_WORKFLOW_FILE: "test-deployment-ansible-eumetsat.yml"
-          TOTAL_TIMEOUT_MINUTES: 390 # Must be smaller than jobs.orchestrate.timeout-minutes
+          TOTAL_TIMEOUT_MINUTES: 350 # Keep >= 10 minutes below jobs.orchestrate.timeout-minutes, for setup and wrap-up
