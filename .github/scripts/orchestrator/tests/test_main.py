@@ -32,6 +32,8 @@ path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import main as orchestrator  # noqa: E402
 
+orchestrator.stop.set()
+
 _MOCK_SLEEP = sleep  # captured before any module monkey patching
 
 # --- Fixtures & Mocks ---
@@ -47,6 +49,11 @@ def reset_orchestrator_state(monkeypatch):
     monkeypatch.setattr(orchestrator, "auth", orchestrator.GitHubAppTokenCreator("test-id", "test-key", "test-owner"))
     monkeypatch.setattr(orchestrator, "POLLING_INTERVAL_SECONDS", 0.02)
     monkeypatch.setattr(orchestrator, "RUN_TIMEOUT_MINUTES", 20)
+    monkeypatch.setattr(orchestrator, "GH_DOWNSTREAM_WORKFLOW_FILE", "downstream.yml")
+    monkeypatch.setattr(orchestrator, "ITEM_TECHNOLOGY_ANNOTATIONS", "Ansible Playbook")
+    monkeypatch.setattr(orchestrator, "ITEM_OTHERS_ANNOTATIONS", "Deployable")
+    monkeypatch.setenv("GITHUB_REF_NAME", "main")
+    monkeypatch.setattr(orchestrator, "TOTAL_TIMEOUT_MINUTES", 2 + 10 / 60)
 
     def clamped_sleep(seconds=0, *_args, **_kwargs):
         _MOCK_SLEEP(min(seconds, 0.01) if seconds else 0)
@@ -69,7 +76,7 @@ def make_item(key="item-1"):
     )
 
 
-def make_fake_github_api(jitter_seconds=0.005, min_polls=0, max_polls=2):
+def make_fake_github_api(jitter_seconds=0.005, min_polls=0, max_polls=2, run_details=False):
     register_calls = {}
     register_calls_lock = Lock()
     next_run_id = iter(range(1, 10_000))
@@ -79,22 +86,31 @@ def make_fake_github_api(jitter_seconds=0.005, min_polls=0, max_polls=2):
         with counter_lock:
             return next(next_run_id)
 
+    def _new_run():
+        run_id = _next_run_id()
+        with register_calls_lock:
+            register_calls[run_id] = {
+                "polls_remaining": randint(min_polls, max_polls),
+                "conclusion": choice(["success", "success", "success", "failure"]),
+            }
+        return run_id
+
     def fake_github_api(method, path_, payload=None):
         _MOCK_SLEEP(uniform(0, jitter_seconds))
 
         if method == "POST" and "/dispatches" in path_:
+            if run_details and (payload or {}).get("return_run_details"):
+                run_id = _new_run()
+                res = Mock(status_code=200)
+                res.raise_for_status = Mock()
+                res.json = Mock(return_value={"workflow_run_id": run_id, "run_url": "u", "html_url": "h"})
+                return res
             res = Mock(status_code=204)
             res.raise_for_status = Mock()
             return res
 
         if method == "GET" and "/runs?event=workflow_dispatch" in path_:
-            run_id = _next_run_id()
-            with register_calls_lock:
-                register_calls[run_id] = {
-                    "polls_remaining": randint(min_polls, max_polls),
-                    "conclusion": choice(["success", "success", "success", "failure"]),
-                }
-
+            run_id = _new_run()
             res = Mock(status_code=200)
             res.raise_for_status = Mock()
             res.json = Mock(return_value={"workflow_runs": [{"id": run_id}]})
@@ -147,9 +163,10 @@ class SemaphoreTracker:
 # --- Tests ---
 
 
+@pytest.mark.parametrize("run_details", [False, True], ids=["search-registration", "run-details-registration"])
 @pytest.mark.parametrize("max_concurrency", [1, 2, 5])
 def test_concurrency_stress_drains_and_respects_concurrency_counter(
-    reset_orchestrator_state, monkeypatch, max_concurrency
+    reset_orchestrator_state, monkeypatch, max_concurrency, run_details
 ):
     seed(1000 + max_concurrency)
 
@@ -160,7 +177,7 @@ def test_concurrency_stress_drains_and_respects_concurrency_counter(
     monkeypatch.setattr(orchestrator, "concurrency_counter", Semaphore(max_concurrency))
     permits = SemaphoreTracker(orchestrator.concurrency_counter)
 
-    fake_api = make_fake_github_api()
+    fake_api = make_fake_github_api(run_details=run_details)
 
     dispatcher_thread = Thread(target=orchestrator.dispatcher, args=("dispatcher",), daemon=True)
     tracker_thread = Thread(target=orchestrator.tracker, args=("tracker",), daemon=True)
