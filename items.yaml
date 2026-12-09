@@ -3697,8 +3697,6 @@ spec:
       name: "ipa-client-enroll-flavour"
       version: "1.14.0"
       ewccli:
-        defaultSecurityGroups: # Deprecated in favor of values.osSecurityGroups
-          - ipa
         pathToRequirementsFile: playbooks/ipa-client-enroll-flavour/requirements.yml # Deprecated in favor of values.pathToRequirementsFile
         pathToMainFile: playbooks/ipa-client-enroll-flavour/ipa-client-enroll-flavour.yml # Deprecated in favor of values.pathToMainFile
         inputs: # Deprecated in favor of values.inputSpec
@@ -3715,8 +3713,6 @@ spec:
             description: "username of the administrator account from the IPA server. Example: ipaadmin"
             type: str
       values:
-        osSecurityGroups:
-          - ipa
         pathToRequirementsFile: playbooks/ipa-client-enroll-flavour/requirements.yml
         pathToMainFile: playbooks/ipa-client-enroll-flavour/ipa-client-enroll-flavour.yml
         inputSpec:
@@ -3967,8 +3963,6 @@ spec:
       name: "ipa-client-disenroll-flavour"
       version: "1.14.0"
       ewccli:
-        defaultSecurityGroups: # Deprecated in favor of values.osSecurityGroups
-          - ipa
         pathToMainFile: playbooks/ipa-client-disenroll-flavour/ipa-client-disenroll-flavour.yml # Deprecated in favor of values.pathToMainFile
         pathToRequirementsFile: playbooks/ipa-client-disenroll-flavour/requirements.yml # Deprecated in favor of values.pathToRequirementsFile
         inputs: # Deprecated in favor of values.inputSpec
@@ -3988,8 +3982,6 @@ spec:
             description: "password of the administrator account from the IPA server. Example: my-secret-password"
             type: str
       values:
-        osSecurityGroups:
-          - ipa
         pathToMainFile: playbooks/ipa-client-disenroll-flavour/ipa-client-disenroll-flavour.yml
         pathToRequirementsFile: playbooks/ipa-client-disenroll-flavour/requirements.yml
         inputSpec:
