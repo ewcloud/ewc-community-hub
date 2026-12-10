@@ -4,7 +4,7 @@
 
 - **Site:** `{site}`
 - **Catalog Branch/Tag:** `{github_ref_name}`
-- **Run ID:** `{github_run_id}`
+{ewccli_ref_line}- **Run ID:** `{github_run_id}`
 
 ## Status
 | Item | Version | Source | Run | Details |
