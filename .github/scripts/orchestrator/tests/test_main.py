@@ -52,6 +52,8 @@ def reset_orchestrator_state(monkeypatch):
     monkeypatch.setattr(orchestrator, "GH_DOWNSTREAM_WORKFLOW_FILE", "downstream.yml")
     monkeypatch.setattr(orchestrator, "ITEM_TECHNOLOGY_ANNOTATIONS", "Ansible Playbook")
     monkeypatch.setattr(orchestrator, "ITEM_OTHERS_ANNOTATIONS", "Deployable")
+    monkeypatch.setattr(orchestrator, "EWCCLI_REF", "main")
+    monkeypatch.delenv("EWCCLI_REF", raising=False)
     monkeypatch.setenv("GITHUB_REF_NAME", "main")
     monkeypatch.setattr(orchestrator, "TOTAL_TIMEOUT_MINUTES", 2 + 10 / 60)
 
@@ -232,3 +234,219 @@ def test_concurrency_stress_drains_and_respects_concurrency_counter(
         "some items reached an unexpected terminal state: "
         f"{[(item.key, item.state) for item in completed_items if item.state not in ('COMPLETED', 'FAILED')]}"
     )
+
+
+# --- EWCCLI ref ---
+
+
+def _use_ewccli(monkeypatch) -> None:
+    monkeypatch.setattr(orchestrator, "ITEM_OTHERS_ANNOTATIONS", "Deployable,EWCCLI-compatible")
+
+
+def _github_response(status_code: int):
+    response = Mock(status_code=status_code)
+    return response
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("refs/heads/feature/x", "feature/x"),
+        ("feature/x", "feature/x"),
+        ("", "main"),
+        ("   ", "main"),
+        ("refs/heads/main", "main"),
+    ],
+)
+def test_resolve_ewccli_ref_normalizes(raw, expected):
+    assert orchestrator.resolve_ewccli_ref(raw) == expected
+
+
+def test_resolve_ewccli_ref_defaults_when_env_unset(monkeypatch):
+    monkeypatch.delenv("EWCCLI_REF", raising=False)
+    assert orchestrator.resolve_ewccli_ref() == "main"
+
+
+def test_resolve_ewccli_ref_blank_env_defaults_to_main(monkeypatch):
+    monkeypatch.setenv("EWCCLI_REF", "  ")
+    assert orchestrator.resolve_ewccli_ref() == "main"
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "refs/tags/v1.2.3",
+        "a" * 40,
+        "ab" * 32,
+        "refs/pull/1/head",
+        "..",
+        "refs/heads/",
+        "feature/",
+        "release.lock",
+    ],
+)
+def test_invalid_ewccli_ref_exits_before_dispatch(monkeypatch, raw):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setenv("EWCCLI_REF", raw)
+    calls = []
+
+    def fake_github_api(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise AssertionError(f"github_api should not be called for invalid EWCCLI_REF {raw!r}")
+
+    monkeypatch.setattr(orchestrator, "github_api", fake_github_api)
+    with pytest.raises(SystemExit) as exc:
+        orchestrator.prepare_ewccli_ref()
+    assert calls == []
+    assert raw in str(exc.value.code)
+
+
+def test_ewccli_dispatch_uses_resolved_branch_and_keeps_catalog_inputs(monkeypatch):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setenv("EWCCLI_REF", "env-is-not-reread")
+    monkeypatch.setenv("GITHUB_REF_NAME", "catalog-branch")
+    monkeypatch.setattr(orchestrator, "EWCCLI_REF", "feature/my-change")
+
+    without_inputs = make_item()
+    without_inputs.values = {"osImageName": "cirros"}
+    path, payload = orchestrator.build_dispatch_request(without_inputs)
+    assert path == "/repos/ewcloud/ewccli/actions/workflows/downstream.yml"
+    assert payload["ref"] == "feature/my-change"
+    assert payload["return_run_details"] is True
+    assert payload["inputs"] == {"itemName": without_inputs.name, "catalogRef": "catalog-branch"}
+
+    with_inputs = make_item(key="item-2")
+    with_inputs.values = {"osImageName": "cirros", "inputSpecJson": '{"users_file": null}'}
+    _, payload = orchestrator.build_dispatch_request(with_inputs)
+    assert payload["ref"] == "feature/my-change"
+    assert payload["inputs"] == {
+        "itemName": with_inputs.name,
+        "catalogRef": "catalog-branch",
+        "inputSpecJson": '{"users_file": null}',
+    }
+
+
+def test_unset_ewccli_ref_dispatches_main(monkeypatch):
+    _use_ewccli(monkeypatch)
+    monkeypatch.delenv("EWCCLI_REF", raising=False)
+    monkeypatch.setenv("GITHUB_REF_NAME", "catalog-branch")
+    assert orchestrator.EWCCLI_REF == "main"
+
+    _, payload = orchestrator.build_dispatch_request(make_item())
+    assert payload["ref"] == "main"
+    assert payload["inputs"]["catalogRef"] == "catalog-branch"
+    assert "inputSpecJson" not in payload["inputs"]
+
+
+def test_native_dispatch_ignores_ewccli_ref(monkeypatch):
+    monkeypatch.setenv("EWCCLI_REF", "..")
+    calls = []
+    monkeypatch.setattr(orchestrator, "github_api", lambda *args, **kwargs: calls.append(args))
+
+    orchestrator.prepare_ewccli_ref()
+    assert calls == []
+    assert orchestrator.EWCCLI_REF == "main"
+
+    item = make_item()
+    item.values = {"osImageName": "cirros"}
+    path, payload = orchestrator.build_dispatch_request(item)
+    assert path == "/repos/acme/repo/actions/workflows/downstream.yml"
+    assert payload["ref"] == "refs/tags/v1.0.0"
+    assert payload["inputs"] == {"osImageName": "cirros"}
+
+
+def test_missing_ewccli_branch_exits_before_dispatch(monkeypatch):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setenv("EWCCLI_REF", "feature/missing")
+    calls = []
+
+    def fake_github_api(method, path, payload=None, verbose=False):
+        calls.append((method, path, payload))
+        return _github_response(404)
+
+    monkeypatch.setattr(orchestrator, "github_api", fake_github_api)
+    monkeypatch.setattr(orchestrator, "read_spec_items", Mock(side_effect=AssertionError("catalog was read")))
+
+    with pytest.raises(SystemExit) as exc:
+        orchestrator.main()
+
+    assert calls == [("GET", "/repos/ewcloud/ewccli/branches/feature/missing", None)]
+    assert orchestrator.pending.empty()
+    assert "was not found" in str(exc.value.code)
+
+
+def test_existing_ewccli_branch_continues_into_catalog_load(monkeypatch):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setenv("EWCCLI_REF", "refs/heads/feature/my-change")
+    calls = []
+
+    def fake_github_api(method, path, payload=None, verbose=False):
+        calls.append((method, path, payload))
+        return _github_response(200)
+
+    monkeypatch.setattr(orchestrator, "github_api", fake_github_api)
+    monkeypatch.setattr(orchestrator, "read_spec_items", Mock(side_effect=RuntimeError("catalog reached")))
+
+    with pytest.raises(RuntimeError, match="catalog reached"):
+        orchestrator.main()
+
+    assert calls == [("GET", "/repos/ewcloud/ewccli/branches/feature/my-change", None)]
+    assert orchestrator.EWCCLI_REF == "feature/my-change"
+    assert orchestrator.pending.empty()
+
+
+def test_ewccli_branch_lookup_failure_exits(monkeypatch):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setenv("EWCCLI_REF", "feature/x")
+
+    def fake_github_api(*args, **kwargs):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(orchestrator, "github_api", fake_github_api)
+    with pytest.raises(SystemExit) as exc:
+        orchestrator.prepare_ewccli_ref()
+    assert "TimeoutError: timed out" in str(exc.value.code)
+
+    monkeypatch.setattr(orchestrator, "github_api", lambda *args, **kwargs: _github_response(500))
+    with pytest.raises(SystemExit) as exc:
+        orchestrator.prepare_ewccli_ref()
+    assert "HTTP 500" in str(exc.value.code)
+
+
+def test_startup_status_names_the_ewccli_branch(monkeypatch):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setattr(orchestrator, "EWCCLI_REF", "feature/my-change")
+    assert (
+        orchestrator.startup_status(3) == "EWCCLI branch: feature/my-change. Status: 3 pending, 0 in progress, 0 done"
+    )
+
+
+def test_startup_status_for_native_runs_omits_the_branch():
+    assert orchestrator.startup_status(3) == "Status: 3 pending, 0 in progress, 0 done"
+
+
+def _write_summary(monkeypatch, tmp_path):
+    summary = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setenv("GITHUB_RUN_ID", "99")
+    monkeypatch.setenv("GITHUB_REF_NAME", "catalog-main")
+    monkeypatch.setattr(orchestrator, "GH_DOWNSTREAM_WORKFLOW_FILE", "test-deployment-ansible-ecmwf.yml")
+    orchestrator.reduce_summarize({})
+    return summary.read_text(encoding="utf-8")
+
+
+def test_summary_includes_ewccli_branch(monkeypatch, tmp_path):
+    _use_ewccli(monkeypatch)
+    monkeypatch.setattr(orchestrator, "EWCCLI_REF", "feature/my-change")
+    text = _write_summary(monkeypatch, tmp_path)
+    assert "- **Catalog Branch/Tag:** `catalog-main`" in text
+    assert "- **EWCCLI branch:** `feature/my-change`" in text
+    assert "- **Run ID:** `99`" in text
+
+
+def test_summary_omits_ewccli_branch_for_native_runs(monkeypatch, tmp_path):
+    monkeypatch.setattr(orchestrator, "EWCCLI_REF", "feature/ignored")
+    text = _write_summary(monkeypatch, tmp_path)
+    assert "EWCCLI branch" not in text
+    assert "- **Catalog Branch/Tag:** `catalog-main`" in text
+    assert "- **Run ID:** `99`" in text

@@ -6,6 +6,7 @@ from json import dumps as json_dumps
 from os import environ, getenv, path
 from queue import Queue, Empty
 from pathlib import Path
+from re import compile as re_compile
 from requests import request, Response
 from time import sleep, time
 from threading import Event, Semaphore, Lock
@@ -39,6 +40,14 @@ SUMMARY_TEMPLATE_FILE = f"{GH_WORKSPACE}/.github/scripts/orchestrator/summary.te
 
 EWCCLI_ANNOTATION = "EWCCLI-compatible"
 EWCCLI_GH_API_REPO_ENDPOINT = "ewcloud/ewccli"
+# Replaced by prepare_ewccli_ref() on EWCCLI runs. Native runs dispatch refs/tags/<version> and never read this.
+EWCCLI_REF = "main"
+_EWCCLI_HEADS_PREFIX = "refs/heads/"
+# After one leading refs/heads/ is stripped, another of these is a tag, pull, remote, or a doubled prefix.
+_EWCCLI_FORBIDDEN_PREFIXES = ("refs/heads/", "refs/tags/", "refs/pull/", "refs/remotes/")
+# Git branch rules the dispatcher accepts: no leading or trailing slash, no //, .., @{, or trailing .lock.
+_EWCCLI_BRANCH_NAME = re_compile(r"^(?!/)(?!.*//)(?!.*\.\.)(?!.*@\{)(?!.*\.lock$)[A-Za-z0-9._/-]{1,255}(?<!/)$")
+_EWCCLI_COMMIT_SHA = re_compile(r"^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$")
 
 RED_LIGHT = "🔴"
 YELLOW_LIGHT = "🟡"
@@ -197,6 +206,75 @@ def downstream_repo(item: Item) -> str:
     return f"{item.owner}/{item.repo}"
 
 
+def _ewccli_ref_error(thread_id: str, message: str) -> SystemExit:
+    return SystemExit(
+        f"::error::{datetime.now(timezone.utc).strftime(TIME_FORMAT)} - thread {thread_id:<12} - {message}"
+    )
+
+
+def resolve_ewccli_ref(raw: str | None = None, thread_id: str = "main") -> str:
+    # Blank means main. A single leading refs/heads/ is the same branch. Tags, SHAs, and pull refs are rejected.
+    if raw is None:
+        raw = getenv("EWCCLI_REF", "main")
+    ref = raw.strip()
+    if not ref:
+        return "main"
+    if ref.startswith(_EWCCLI_HEADS_PREFIX):
+        ref = ref[len(_EWCCLI_HEADS_PREFIX) :]
+    if (
+        not ref
+        or ref.startswith(_EWCCLI_FORBIDDEN_PREFIXES)
+        or _EWCCLI_COMMIT_SHA.fullmatch(ref) is not None
+        or _EWCCLI_BRANCH_NAME.fullmatch(ref) is None
+    ):
+        raise _ewccli_ref_error(
+            thread_id,
+            f"EWCCLI_REF '{raw}' is not a branch name in {EWCCLI_GH_API_REPO_ENDPOINT}. "
+            "Expected a branch name or refs/heads/<name> (255 bytes; no tags, commit SHAs, or pull refs)",
+        )
+    return ref
+
+
+def ensure_ewccli_branch_exists(branch: str, thread_id: str = "main") -> None:
+    # Leave "/" unescaped. A %2F-encoded slash is a different branch name; GitHub expects the slash as a path separator.
+    api_path = f"/repos/{EWCCLI_GH_API_REPO_ENDPOINT}/branches/{branch}"
+    try:
+        response = github_api("GET", api_path)
+    except Exception as error:
+        raise _ewccli_ref_error(
+            thread_id,
+            f"Failed to resolve EWCCLI branch '{branch}' in {EWCCLI_GH_API_REPO_ENDPOINT}: "
+            f"{type(error).__name__}: {error}",
+        ) from error
+
+    if response.status_code == 404:
+        raise _ewccli_ref_error(
+            thread_id,
+            f"EWCCLI branch '{branch}' was not found in {EWCCLI_GH_API_REPO_ENDPOINT}",
+        )
+    if response.status_code != 200:
+        raise _ewccli_ref_error(
+            thread_id,
+            f"Failed to resolve EWCCLI branch '{branch}' in {EWCCLI_GH_API_REPO_ENDPOINT}: HTTP {response.status_code}",
+        )
+
+
+def prepare_ewccli_ref(thread_id: str = "main") -> None:
+    # Native runs keep refs/tags/<version>. An invalid EWCCLI_REF on those runs is ignored.
+    global EWCCLI_REF
+    if EWCCLI_ANNOTATION not in ITEM_OTHERS_ANNOTATIONS:
+        return
+    EWCCLI_REF = resolve_ewccli_ref(thread_id=thread_id)
+    ensure_ewccli_branch_exists(EWCCLI_REF, thread_id=thread_id)
+
+
+def startup_status(item_count: int) -> str:
+    status = f"Status: {item_count} pending, 0 in progress, 0 done"
+    if EWCCLI_ANNOTATION in ITEM_OTHERS_ANNOTATIONS:
+        status = f"EWCCLI branch: {EWCCLI_REF}. {status}"
+    return status
+
+
 def read_spec_items(thread_id: str = "main") -> dict:
     with open(CATALOG_FILE) as f:
         catalog = yaml_safe_load(f)
@@ -339,7 +417,7 @@ def build_dispatch_request(item: Item) -> tuple[str, dict]:
         inputs = {"itemName": item.name, "catalogRef": environ["GITHUB_REF_NAME"]}
         if "inputSpecJson" in item.values:  # only Items with an `inputSpec` in their metadata carry this input
             inputs["inputSpecJson"] = item.values["inputSpecJson"]
-        ref = "main"
+        ref = EWCCLI_REF  # resolved once in prepare_ewccli_ref(); catalogRef stays the catalog repository ref
     else:
         inputs = item.values
         ref = item.git_ref
@@ -582,6 +660,12 @@ def track_status(thread_id: str) -> None:
             concurrency_counter.release()
 
 
+def ewccli_ref_summary_line() -> str:
+    if EWCCLI_ANNOTATION not in ITEM_OTHERS_ANNOTATIONS:
+        return ""
+    return f"- **EWCCLI branch:** `{EWCCLI_REF}`\n"
+
+
 def reduce_summarize(
     spec_items: dict,
     planned_items: list[Item] | None = None,
@@ -681,6 +765,7 @@ def reduce_summarize(
         summary_contents = template_content.format(
             github_run_id=environ["GITHUB_RUN_ID"],
             github_ref_name=environ["GITHUB_REF_NAME"],
+            ewccli_ref_line=ewccli_ref_summary_line(),
             site=site,
             status_row=status_table_content,
             execution_plan=json_dumps(spec_items, indent=2),
@@ -754,6 +839,8 @@ def tracker(thread_id: str) -> None:
 
 def main() -> None:
     thread_id = "main"
+    prepare_ewccli_ref(thread_id)  # exits before any item is queued when the EWCCLI branch is missing or invalid
+
     start_time = datetime.now(timezone.utc)
     buffer_minutes = 2
     total_deadline = (
@@ -765,7 +852,7 @@ def main() -> None:
     planned_items = list(items)
     item_count = len(items)
     print(
-        f"{datetime.now(timezone.utc).strftime(TIME_FORMAT)} - thread {thread_id:<12} - Status: {item_count} pending, 0 in progress, 0 done",
+        f"{datetime.now(timezone.utc).strftime(TIME_FORMAT)} - thread {thread_id:<12} - {startup_status(item_count)}",
         flush=True,
     )
 
