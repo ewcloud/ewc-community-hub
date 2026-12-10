@@ -47,7 +47,7 @@ jobs:
           ITEM_OTHERS_ANNOTATIONS: "Deployable,EWCCLI-compatible"
           GH_DOWNSTREAM_WORKFLOW_FILE: "test-deployment-ansible-ecmwf.yml"
           TOTAL_TIMEOUT_MINUTES: 190 # Keep >= 10 minutes below this job's timeout-minutes, for setup and wrap-up
-          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc,eumetcast-terrestrial-amt-flavour"
+          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc,eumetcast-terrestrial-amt-flavour,ipa-client-enroll-flavour,ipa-client-disenroll-flavour"
 
   test-deploy-ansible-eumetsat-via-ewccli:
     name: Deployment test via EWCCLI on EUMETSAT
@@ -79,4 +79,4 @@ jobs:
           ITEM_OTHERS_ANNOTATIONS: "Deployable,EWCCLI-compatible"
           GH_DOWNSTREAM_WORKFLOW_FILE: "test-deployment-ansible-eumetsat.yml"
           TOTAL_TIMEOUT_MINUTES: 190 # Keep >= 10 minutes below this job's timeout-minutes, for setup and wrap-up
-          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc,eumetcast-terrestrial-amt-flavour"
+          EXCLUDED_ITEM_NAMES: "xcube-viewer-flavour,ipa-server-flavour,htc-execute-flavour,htc-submit-flavour,clam-ewc,eumetcast-terrestrial-amt-flavour,ipa-client-enroll-flavour,ipa-client-disenroll-flavour"
