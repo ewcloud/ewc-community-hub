@@ -40,12 +40,10 @@ SUMMARY_TEMPLATE_FILE = f"{GH_WORKSPACE}/.github/scripts/orchestrator/summary.te
 
 EWCCLI_ANNOTATION = "EWCCLI-compatible"
 EWCCLI_GH_API_REPO_ENDPOINT = "ewcloud/ewccli"
-# Replaced by prepare_ewccli_ref() on EWCCLI runs. Native runs dispatch refs/tags/<version> and never read this.
+
 EWCCLI_REF = "main"
 _EWCCLI_HEADS_PREFIX = "refs/heads/"
-# After one leading refs/heads/ is stripped, another of these is a tag, pull, remote, or a doubled prefix.
 _EWCCLI_FORBIDDEN_PREFIXES = ("refs/heads/", "refs/tags/", "refs/pull/", "refs/remotes/")
-# Git branch rules the dispatcher accepts: no leading or trailing slash, no //, .., @{, or trailing .lock.
 _EWCCLI_BRANCH_NAME = re_compile(r"^(?!/)(?!.*//)(?!.*\.\.)(?!.*@\{)(?!.*\.lock$)[A-Za-z0-9._/-]{1,255}(?<!/)$")
 _EWCCLI_COMMIT_SHA = re_compile(r"^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$")
 
@@ -213,7 +211,6 @@ def _ewccli_ref_error(thread_id: str, message: str) -> SystemExit:
 
 
 def resolve_ewccli_ref(raw: str | None = None, thread_id: str = "main") -> str:
-    # Blank means main. A single leading refs/heads/ is the same branch. Tags, SHAs, and pull refs are rejected.
     if raw is None:
         raw = getenv("EWCCLI_REF", "main")
     ref = raw.strip()
@@ -236,7 +233,6 @@ def resolve_ewccli_ref(raw: str | None = None, thread_id: str = "main") -> str:
 
 
 def ensure_ewccli_branch_exists(branch: str, thread_id: str = "main") -> None:
-    # Leave "/" unescaped. A %2F-encoded slash is a different branch name; GitHub expects the slash as a path separator.
     api_path = f"/repos/{EWCCLI_GH_API_REPO_ENDPOINT}/branches/{branch}"
     try:
         response = github_api("GET", api_path)
@@ -260,19 +256,11 @@ def ensure_ewccli_branch_exists(branch: str, thread_id: str = "main") -> None:
 
 
 def prepare_ewccli_ref(thread_id: str = "main") -> None:
-    # Native runs keep refs/tags/<version>. An invalid EWCCLI_REF on those runs is ignored.
     global EWCCLI_REF
     if EWCCLI_ANNOTATION not in ITEM_OTHERS_ANNOTATIONS:
         return
     EWCCLI_REF = resolve_ewccli_ref(thread_id=thread_id)
     ensure_ewccli_branch_exists(EWCCLI_REF, thread_id=thread_id)
-
-
-def startup_status(item_count: int) -> str:
-    status = f"Status: {item_count} pending, 0 in progress, 0 done"
-    if EWCCLI_ANNOTATION in ITEM_OTHERS_ANNOTATIONS:
-        status = f"EWCCLI branch: {EWCCLI_REF}. {status}"
-    return status
 
 
 def read_spec_items(thread_id: str = "main") -> dict:
@@ -852,7 +840,7 @@ def main() -> None:
     planned_items = list(items)
     item_count = len(items)
     print(
-        f"{datetime.now(timezone.utc).strftime(TIME_FORMAT)} - thread {thread_id:<12} - {startup_status(item_count)}",
+        f"{datetime.now(timezone.utc).strftime(TIME_FORMAT)} - thread {thread_id:<12} - Status: {item_count} pending, 0 in progress, 0 done",
         flush=True,
     )
 
