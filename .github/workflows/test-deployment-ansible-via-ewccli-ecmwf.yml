@@ -13,6 +13,12 @@ on:
         required: false
         type: string
 
+      ewccli-ref:
+        description: Branch of ewcloud/ewccli whose workflow file will run. "Use workflow from" above selects the catalog ref (catalogRef), not this.
+        required: false
+        default: main
+        type: string
+
       polling-interval-seconds:
         description: Polling interval in seconds, for querying downstream status
         required: true
@@ -66,5 +72,6 @@ jobs:
           POLLING_INTERVAL_SECONDS: ${{ inputs.polling-interval-seconds }}
           RUN_TIMEOUT_MINUTES: ${{ inputs.run-timeout-minutes }}
           MAX_CONCURRENT_WORKFLOWS: ${{ inputs.max-concurrent-workflows }}
+          EWCCLI_REF: ${{ inputs.ewccli-ref }}
           GH_DOWNSTREAM_WORKFLOW_FILE: "test-deployment-ansible-ecmwf.yml"
           TOTAL_TIMEOUT_MINUTES: 350 # Keep >= 10 minutes below jobs.orchestrate.timeout-minutes, for setup and wrap-up

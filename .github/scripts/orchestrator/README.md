@@ -31,6 +31,7 @@ RUN_TIMEOUT_MINUTES | Maximum time a single downstream workflow is allowed to ru
 TOTAL_TIMEOUT_MINUTES | Maximum time the orchestrator will run. When reached, items not yet dispatched are marked as timed out, and every run still in progress gets one last status check: a completed run keeps its actual conclusion, the others are marked as timed out. Keep it at least 10 minutes below the `timeout-minutes` of the GitHub Actions job running the orchestrator (GitHub-hosted runners stop any job after 360 minutes), to leave time for the setup steps and the wrap-up. Otherwise the job is killed before any summary is written | `int` | n/a | yes |
 MAX_CONCURRENT_WORKFLOWS | Maximum number of concurrent downstream workflows allowed to run | `int` | n/a | yes |
 GITHUB_REF_NAME | Catalog branch or tag forwarded to EWCCLI-based tests (`catalogRef`) and shown in the summary. Set by GitHub Actions, only needed for local runs | `string` | n/a | yes |
+EWCCLI_REF | Branch of `ewcloud/ewccli` whose workflow file runs for EWCCLI-based tests, and shown in the summary. A bare name or `refs/heads/<name>`. Unset or blank is `main`. Ignored unless `ITEM_OTHERS_ANNOTATIONS` contains `EWCCLI-compatible`. The branch must exist. The same workflow filename must also exist on the default branch, or GitHub will not dispatch it. The on-demand workflows pass this from the `ewccli-ref` input. The nightly workflow leaves it unset | `string` | `main` | no |
 GITHUB_RUN_ID | Run ID shown in the summary. Set by GitHub Actions, only needed for local runs | `string` | n/a | yes |
 GITHUB_STEP_SUMMARY | Path of the file where the summary is written. Set by GitHub Actions, only needed for local runs | `string` | n/a | yes |
 
@@ -66,10 +67,7 @@ Terraform CLI, etc.) OR EWCCLI when the Item is annotated with `others: EWCCLI-c
     >💡  See example compatible downstream workflow file at
  https://github.com/ewcloud/ewc-ansible-playbook-flavours-and-provisioning/blob/76abcbad92b9122866c91d9ed1d9a0b35dc490e3/.github/workflows/test-ecmwf.yml#L1-L95
 
-2. **EWCCLI:** If deploying via the EWCCLI, the orchestrator forwards the Item name (`itemName`), the git ref of the branch where the
-orchestrator was triggered (`catalogRef`) and, only for Items whose metadata includes `values.inputSpec`, the serialized inputs
-(`inputSpecJson`). Any additional attributes/values are parsed by the EWCCLI directly from the catalog in the downstream
-workflow.
+2. **EWCCLI:** If deploying via the EWCCLI, the orchestrator dispatches `ewcloud/ewccli` at `EWCCLI_REF` (default `main`; a leading `refs/heads/` is stripped). The workflow file on that branch is what runs. The branch is resolved once before anything is queued, and a missing or invalid branch fails the run with nothing dispatched. The orchestrator forwards the Item name (`itemName`), the git ref of the catalog branch where the orchestrator was triggered (`catalogRef`, from `GITHUB_REF_NAME`) and, only for Items whose metadata includes `values.inputSpec`, the serialized inputs (`inputSpecJson`). `catalogRef` is the catalog repository ref. Any additional attributes/values are parsed by the EWCCLI directly from the catalog in the downstream workflow.
     >💡 Checkout an example of a compatible downstream workflow file at
 https://github.com/ewcloud/ewccli/blob/3405f8bf2aa458c5efaca8d646dff0a54d7191ee/.github/workflows/test-deployment-ansible-ecmwf.yml#L1-L63
 

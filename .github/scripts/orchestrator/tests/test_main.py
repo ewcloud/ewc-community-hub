@@ -52,6 +52,8 @@ def reset_orchestrator_state(monkeypatch):
     monkeypatch.setattr(orchestrator, "GH_DOWNSTREAM_WORKFLOW_FILE", "downstream.yml")
     monkeypatch.setattr(orchestrator, "ITEM_TECHNOLOGY_ANNOTATIONS", "Ansible Playbook")
     monkeypatch.setattr(orchestrator, "ITEM_OTHERS_ANNOTATIONS", "Deployable")
+    monkeypatch.setattr(orchestrator, "EWCCLI_REF", "main")
+    monkeypatch.delenv("EWCCLI_REF", raising=False)
     monkeypatch.setenv("GITHUB_REF_NAME", "main")
     monkeypatch.setattr(orchestrator, "TOTAL_TIMEOUT_MINUTES", 2 + 10 / 60)
 
