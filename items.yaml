@@ -2665,7 +2665,7 @@ spec:
       values:
         osImageName: Ubuntu-24.04-20260519071420
         osSecurityGroups:
-          - ssh-https
+          - ssh-http-https
         ansibleUser: ubuntu
         inputSpec:
           - name: os_security_group_name
@@ -7899,7 +7899,7 @@ spec:
         pathToMainFile: ansible/site.yml
       values:
         osImageName: Ubuntu-24.04
-        osFlavorName: 32cpu-32gbmem-30gbdisk
+        osFlavorName: 32cpu-32gbmem
         pathToMainFile: ansible/site.yml
         inputSpec:
           - name: clam_use_container
